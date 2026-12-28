@@ -118,12 +118,20 @@ async function match(query, env) {
   })
 }
 
-async function youtubeResults(query) {
+async function youtubeResults(query, env) {
   const q = (query.get('q') ?? '').trim().slice(0, 200)
   if (!q) return []
   return remember(`yt ${q}`, HOUR, async () => {
-    const [songs, videos] = await Promise.all([musicSearch(q, 'song'), musicSearch(q, 'video')])
-    return [...songs.slice(0, 12), ...videos.slice(0, 8)]
+    const [songs, videos] = await Promise.allSettled([musicSearch(q, 'song'), musicSearch(q, 'video')])
+    const all = [
+      ...(songs.status === 'fulfilled' ? songs.value.slice(0, 12) : []),
+      ...(videos.status === 'fulfilled' ? videos.value.slice(0, 8) : []),
+    ]
+    if (all.length) return all
+    const official = await officialSearch(q, env)
+    if (official.length) return official
+    if (songs.status === 'rejected' && videos.status === 'rejected') throw new Refusal(502, 'YouTube search did not answer')
+    return []
   })
 }
 
@@ -145,7 +153,7 @@ export async function handleApi(request, env) {
     if (request.method !== 'GET') throw new Refusal(405, 'Only GET')
     if (path.startsWith('catalogue/')) body = await catalogue(path.slice(10), url.searchParams)
     else if (path === 'match') body = await match(url.searchParams, env)
-    else if (path === 'youtube') body = await youtubeResults(url.searchParams)
+    else if (path === 'youtube') body = await youtubeResults(url.searchParams, env)
     else throw new Refusal(404, 'Nothing here')
   } catch (error) {
     status = error.status ?? 502
