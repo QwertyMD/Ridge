@@ -61,7 +61,10 @@ async function catalogue(path, query) {
 
 let session = null
 const youtube = () => {
-  session ??= Innertube.create({ retrieve_player: false }).catch((error) => {
+  session ??= Innertube.create({
+    retrieve_player: false,
+    fetch: (input, init) => fetch(input, init),
+  }).catch((error) => {
     session = null
     throw error
   })
