@@ -5,7 +5,7 @@ const plain = (text) =>
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
-    .replace(/[([](?:feat|ft|with|from)\b[^)\]]*[)\]]/g, ' ')
+    .replace(/[([](?:feat|ft|with|from|official|audio|video|visuali[sz]er|lyric|hd|4k|remaster|out now)\b[^)\]]*[)\]]/g, ' ')
     .replace(/\b(?:feat|ft)\.? .*$/, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
@@ -27,8 +27,14 @@ const VARIANTS = [
 ]
 
 export function score(wanted, found) {
-  const title = overlap(wanted.title, found.title)
-  const artist = Math.max(overlap(wanted.artist, found.artist), overlap(wanted.artist, found.artist.split(',')[0]))
+  const parts = found.title.split(/\s+[-–—]\s+/)
+  const [foundArtist, foundTitle] = parts.length === 2 ? [parts[0], parts[1]] : [found.artist, found.title]
+  const title = Math.max(overlap(wanted.title, found.title), overlap(wanted.title, foundTitle))
+  const artist = Math.max(
+    overlap(wanted.artist, found.artist),
+    overlap(wanted.artist, found.artist.split(',')[0]),
+    overlap(wanted.artist, foundArtist),
+  )
   let s = title * 4 + artist * 3
   if (wanted.duration && found.duration) {
     const off = Math.abs(wanted.duration - found.duration)

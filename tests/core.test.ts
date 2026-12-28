@@ -74,6 +74,11 @@ describe('sources', () => {
     expect(ids).not.toContain('e')
     expect(rank({ ...wanted, title: 'Blinding Lights (Remix)', duration: 217 }, found)[0].id).toBe('b')
   })
+  it('matches YouTube Data API upload titles with channel names', () => {
+    const wanted = { title: 'Instant Crush', artist: 'Daft Punk', duration: 337 }
+    const found = [{ id: 'a5uQMwRMHcs', title: 'Daft Punk - Instant Crush (Official Video) ft. Julian Casablancas', artist: 'DaftPunkVEVO', duration: 0 }]
+    expect(rank(wanted, found)[0]?.id).toBe('a5uQMwRMHcs')
+  })
   it('matches names in other scripts and with accents', () => {
     expect(rank({ title: 'Déjà Vu', artist: 'Beyoncé', duration: 240 }, [{ id: 'x', title: 'Deja Vu', artist: 'Beyonce', duration: 241 }])).toHaveLength(1)
     expect(rank({ title: 'रेशम', artist: 'सुर', duration: 0 }, [{ id: 'y', title: 'रेशम', artist: 'सुर', duration: 0 }])).toHaveLength(1)
