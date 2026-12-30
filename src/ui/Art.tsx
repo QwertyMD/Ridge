@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useFiles } from '../state/files'
 import type { Track } from '../types'
-import { Note } from './icons'
+import sleeve from './sleeve.svg'
 
 export function Art({ art, alt = [], eager }: { art: string | null; alt?: string[]; eager?: boolean }) {
   const [failed, setFailed] = useState<{ art: string | null; n: number }>({ art, n: 0 })
@@ -15,7 +15,7 @@ export function Art({ art, alt = [], eager }: { art: string | null; alt?: string
           onError={() => setFailed({ art, n: n + 1 })}
         />
       ) : (
-        <Note size={24} />
+        <img src={sleeve} alt="" draggable={false} />
       )}
     </span>
   )

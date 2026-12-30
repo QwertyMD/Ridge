@@ -8,7 +8,7 @@ const icon = (body: ReactNode) =>
       </svg>
     )
   }
-const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 2.6 } as const
+const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 
 export const Play = icon(<path d="M6 3v18l15-9z" />)
 export const Pause = icon(<path d="M5 3h5v18H5zM14 3h5v18h-5z" />)
@@ -25,9 +25,9 @@ export const RepeatOne = icon(
   </>,
 )
 const heart = 'M12 20.500 3.300 12A5.300 5.300 0 0 1 11 4.800l1 1 1-1a5.300 5.300 0 0 1 7.700 7.200z'
-export const Heart = icon(<path {...stroke} strokeWidth={2.300} d={heart} />)
+export const Heart = icon(<path {...stroke} strokeWidth={1.8} d={heart} />)
 export const HeartFull = icon(<path d={heart} />)
-export const More = icon(<path d="M3 10h4v4H3zM10 10h4v4h-4zM17 10h4v4h-4z" />)
+export const More = icon(<g><circle cx="4" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="20" cy="12" r="1.8" /></g>)
 export const Search = icon(<path {...stroke} d="M10.500 3.500a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM15.500 15.500 21 21" />)
 export const Volume = icon(
   <>
@@ -51,6 +51,23 @@ export const Settings = icon(
 )
 export const Plus = icon(<path d="M10.400 3h3.200v7.400H21v3.200h-7.400V21h-3.200v-7.400H3v-3.200h7.400z" />)
 export const Home = icon(<path d="M12 2.500 22 11v10.500h-7V14H9v7.500H2V11z" />)
-export const Library = icon(<path d="M3 3h3.200v18H3zM8.500 3h3.200v18H8.500zM13.800 4.200l3.100-.9 4.600 17-3.100.9z" />)
-export const Folder = icon(<path d="M2 4h7.500l2 2.500H22V20H2z" />)
+export const Library = icon(<path {...stroke} d="M4 3v18M9 3v18M14 4l3-1 4 17-3 1Z" />)
+export const Folder = icon(<path {...stroke} d="M2 6q0-2 2-2h5l2.5 3H20q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z" />)
 export const Note = icon(<path d="M9 3.500 21 1v15.500a3.700 3.700 0 1 1-3-3.600V6.600L12 7.900v10.600a3.700 3.700 0 1 1-3-3.600z" />)
+
+export const Compass = icon(
+  <g {...stroke}><circle cx="12" cy="12" r="9.5" /><path d="M16 8l-2.6 5.4L8 16l2.6-5.4Z" /></g>,
+)
+export const History = icon(<path {...stroke} d="M3 4v5h5M3 9a9.2 9.2 0 1 1 .5 7M12 7v5l3.5 2" />)
+export const Playlists = icon(<path {...stroke} d="M3 5h14M3 11h9M3 17h5M18 17V9l4-1M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0" />)
+export const Left = icon(<path {...stroke} d="m14.5 5-7 7 7 7" />)
+export const Right = icon(<path {...stroke} d="m9.5 5 7 7-7 7" />)
+export const Wave = icon(<path {...stroke} d="M2 10v4M6 6v12M10 2v20M14 8v8M18 5v14M22 10v4" />)
+
+export function RidgeMark() {
+  return (
+    <svg width="40" height="34" viewBox="0 0 40 34" fill="none" stroke="currentColor" strokeWidth="3.6" aria-hidden="true">
+      {[0, 7, 14].map(x => <ellipse key={x} cx={13 + x} cy="17" rx="9" ry="15" transform={`rotate(28 ${13 + x} 17)`} />)}
+    </svg>
+  )
+}

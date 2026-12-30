@@ -5,7 +5,7 @@ import { tracksOf, useLibrary } from '../state/library'
 import { useUi } from '../state/ui'
 import type { Collection } from '../types'
 import { ArtistCards, Cards, Section } from '../ui/Bits'
-import { Folder, HeartFull, Plus, Previous } from '../ui/icons'
+import { Folder, HeartFull, History, Plus, Right } from '../ui/icons'
 
 export function LibraryPage() {
   const { favourites, playlists, sets, artists, tracks, heard } = useLibrary()
@@ -20,9 +20,9 @@ export function LibraryPage() {
     <>
       <h1 className="page-title">Library</h1>
       <ul className="shortcuts">
-        <li><Link to="/favorites"><HeartFull size={22} /><b>Favorites</b><span>{count(favourites.length, 'song')}</span></Link></li>
-        <li><Link to="/history"><Previous size={22} /><b>History</b><span>{count(heard.length, 'song')}</span></Link></li>
-        <li><Link to="/files"><Folder size={22} /><b>Your files</b><span>{count(files.length, 'song')}</span></Link></li>
+        <li><Link to="/favorites"><HeartFull size={22} /><b>Favorites</b><span>{count(favourites.length, 'song')}</span><Right size={16} /></Link></li>
+        <li><Link to="/history"><History size={22} /><b>History</b><span>{count(heard.length, 'song')}</span><Right size={16} /></Link></li>
+        <li><Link to="/files"><Folder size={22} /><b>Your files</b><span>{count(files.length, 'song')}</span><Right size={16} /></Link></li>
       </ul>
       <Section
         title="Your playlists"

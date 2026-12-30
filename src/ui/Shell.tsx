@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { artOf } from '../state/files'
 import { tracksOf, useLibrary } from '../state/library'
@@ -7,7 +7,7 @@ import { suggest } from '../state/room'
 import { useUi } from '../state/ui'
 import { Art } from './Art'
 import { useListeningRoom, type IdleArt, type ShellContext } from './hooks'
-import { Folder, HeartFull, Home, Library, Plus, Search, Settings } from './icons'
+import { Close, Collapse, Compass, Folder, Heart, Library, Playlists, Plus, RidgeMark, Search, Settings } from './icons'
 import { DropZone, PlaylistPicker, Toasts, TrackMenu } from './Overlays'
 import { Room } from './Room'
 import { Stage } from './Stage'
@@ -18,12 +18,14 @@ function SearchBox() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const onSearch = pathname === '/search'
-  const [text, setText] = useState(onSearch ? (params.get('q') ?? '') : '')
+  const query = onSearch ? (params.get('q') ?? '') : ''
+  const [text, setText] = useState(query)
   const timer = useRef(0)
 
   useEffect(() => {
-    if (!onSearch) setText('')
-  }, [onSearch])
+    setText(query)
+    return () => clearTimeout(timer.current)
+  }, [query, pathname])
 
   const go = (q: string) => {
     clearTimeout(timer.current)
@@ -39,7 +41,7 @@ function SearchBox() {
     >
       <Search size={18} />
       <input
-        id="search" type="search" value={text} placeholder="Songs, artists, albums or a YouTube link" aria-label="Search"
+        id="search" type="search" value={text} placeholder="Search music or paste a link" aria-label="Search"
         autoComplete="off" enterKeyHint="search"
         onChange={(e) => {
           setText(e.target.value)
@@ -48,42 +50,67 @@ function SearchBox() {
           timer.current = window.setTimeout(() => go(q), 320)
         }}
       />
+      {text ? (
+        <button type="button" className="icon-button" aria-label="Clear search" onClick={() => {
+          clearTimeout(timer.current)
+          setText('')
+          document.getElementById('search')?.focus()
+          if (onSearch) navigate('/search', { replace: true })
+        }}><Close size={14} /></button>
+      ) : <kbd>/</kbd>}
     </form>
   )
 }
 
-const Item = ({ to, icon, children, end }: { to: string; icon: ReactNode; children: ReactNode; end?: boolean }) => (
-  <NavLink to={to} end={end} title={typeof children === 'string' ? children : undefined}>{icon}<span>{children}</span></NavLink>
-)
-
-function Sidebar() {
+function PlaylistNav() {
   const playlists = useLibrary((s) => s.playlists)
   const sets = useLibrary((s) => s.sets)
   const tracks = useLibrary((s) => s.tracks)
+  const { pathname } = useLocation()
+  const menu = useRef<HTMLDivElement>(null)
+  const active = pathname.startsWith('/playlist/') || sets.some((s) => s.path === pathname)
+
+  useEffect(() => {
+    menu.current?.hidePopover()
+  }, [pathname])
+
   return (
-    <aside className="side">
-      <NavLink to="/" className="wordmark" aria-label="Ridge, home">Ridge</NavLink>
-      <nav aria-label="Main">
-        <Item to="/" end icon={<Home />}>Home</Item>
-        <Item to="/favorites" icon={<HeartFull />}>Favorites</Item>
-        <Item to="/library" end icon={<Library />}>Library</Item>
-        <Item to="/files" icon={<Folder />}>Your files</Item>
-      </nav>
-      <div className="side-lists">
-        <header>
-          <h2>Playlists</h2>
-          <button className="icon-button" aria-label="New playlist" onClick={() => useUi.getState().pick([])}><Plus size={16} /></button>
-        </header>
-        <nav aria-label="Playlists">
-          {playlists.map((p) => {
-            const lead = tracksOf(p.trackIds, tracks)[0]
-            return <Item key={p.id} to={`/playlist/${p.id}`} icon={<Art art={lead ? artOf(lead) : null} />}>{p.name}</Item>
-          })}
-          {sets.map((c) => <Item key={c.id} to={c.path} icon={<Art art={c.art} />}>{c.title}</Item>)}
-        </nav>
-        {!playlists.length && !sets.length && <p>Playlists you make and albums you save show up here.</p>}
+    <>
+      <button className="playlist-toggle" popoverTarget="saved" data-active={active || undefined}>
+        <Playlists /> Playlists <Collapse size={15} />
+      </button>
+      <div id="saved" ref={menu} popover="auto" className="saved" onClick={() => menu.current?.hidePopover()}>
+        <button onClick={() => useUi.getState().pick([])}><Plus size={16} /> New playlist</button>
+        {playlists.map((p) => {
+          const lead = tracksOf(p.trackIds, tracks)[0]
+          return (
+            <NavLink key={p.id} to={`/playlist/${p.id}`}>
+              <Art art={lead ? artOf(lead) : null} /><span>{p.name}</span>
+            </NavLink>
+          )
+        })}
+        {sets.length > 0 && <h2>Saved in library</h2>}
+        {sets.map((c) => <NavLink key={c.id} to={c.path}><Art art={c.art} /><span>{c.title}</span></NavLink>)}
+        <NavLink to="/library"><Library size={16} /> View library</NavLink>
       </div>
-    </aside>
+    </>
+  )
+}
+
+function Navigation() {
+  return (
+    <header className="top">
+      <NavLink to="/" className="wordmark" aria-label="Ridge, home"><RidgeMark />Ridge</NavLink>
+      <nav aria-label="Main">
+        <NavLink to="/" end><Compass />Discover</NavLink>
+        <NavLink to="/library"><Library />Library</NavLink>
+        <NavLink to="/favorites"><Heart />Favorites</NavLink>
+        <PlaylistNav />
+      </nav>
+      <SearchBox />
+      <NavLink className="icon-button" to="/files" aria-label="Your files" title="Your files"><Folder /></NavLink>
+      <NavLink className="icon-button" to="/settings" aria-label="Settings" title="Settings"><Settings size={22} /></NavLink>
+    </header>
   )
 }
 
@@ -115,6 +142,7 @@ function useKeys(room: ReturnType<typeof useListeningRoom>) {
           player.previous()
           break
         case '/':
+          if (open) break
           document.getElementById('search')?.focus()
           break
         case 'Escape':
@@ -155,7 +183,10 @@ function useKeys(room: ReturnType<typeof useListeningRoom>) {
 function Glow({ art }: { art: string | null }) {
   const [layers, setLayers] = useState<{ art: string; key: number }[]>([])
   useEffect(() => {
-    if (!art) return
+    if (!art) {
+      setLayers([])
+      return
+    }
     const key = Date.now()
     setLayers((l) => [...l.slice(-1), { art, key }])
     const t = setTimeout(() => setLayers((l) => l.slice(-1)), 1800)
@@ -187,17 +218,13 @@ export function Shell() {
   }, [inRoom])
 
   return (
-    <div className="shell" data-player={track ? '' : undefined}>
+    <div className="shell" data-home={pathname === '/' || undefined} data-player={track ? '' : undefined}>
       <a className="skip" href="#main">Skip to music</a>
       <Glow art={track ? artOf(track) : (idleArt?.art ?? null)} />
-      <Stage room={inRoom} panel={panel !== null} idleArt={idleArt} />
+      <Stage featured={pathname === '/' && !inRoom} room={inRoom} panel={panel !== null} idleArt={idleArt} />
       <div className="browse" inert={inRoom}>
-        <Sidebar />
+        <Navigation />
         <div className="page">
-          <header className="top">
-            <SearchBox />
-            <NavLink className="icon-button" to="/settings" aria-label="Settings"><Settings /></NavLink>
-          </header>
           <main id="main" tabIndex={-1}>
             <Outlet context={{ setIdleArt } satisfies ShellContext} />
           </main>

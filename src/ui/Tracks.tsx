@@ -71,7 +71,7 @@ const TrackRow = memo(function TrackRow(props: RowProps) {
       }}
       {...drag?.handlers}
     >
-      {numbered && <span className="row-number">{index + 1}</span>}
+      {numbered && <span className="row-number">{String(index + 1).padStart(2, '0')}</span>}
       {!bare && <TrackArt track={track} />}
       <span className="row-words">
         {/* The title's hit area is stretched over the row in CSS, so a tap anywhere plays. */}

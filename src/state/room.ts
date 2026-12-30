@@ -71,9 +71,11 @@ export async function wear(art: string | null, alt?: string[]) {
   if (wanted === art) useRoom.setState({ playing: p })
 }
 
+let suggestedArt: string | null = null
 /** Colours the room while nothing has been played yet. */
 export async function suggest(art: string | null, alt?: string[]) {
+  suggestedArt = art
   if (!art) return
   const p = await paletteOf(art, alt).catch(() => null)
-  if (p) useRoom.setState({ suggested: p })
+  if (suggestedArt === art) useRoom.setState({ suggested: p })
 }

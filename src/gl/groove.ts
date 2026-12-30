@@ -292,7 +292,8 @@ export class Groove {
     const h = canvas.clientHeight
     if (!w || !h) return false
     const dpr = Math.min(devicePixelRatio || 1, 2)
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    const resized = canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)
+    if (resized) {
       canvas.width = Math.round(w * dpr)
       canvas.height = Math.round(h * dpr)
     }
@@ -309,7 +310,8 @@ export class Groove {
 
     // Camera
     const p = (this.pose ??= { ...this.goal })
-    const e = ease(4.6)
+    // Keep the grooves aligned with the sleeve while the window resizes.
+    const e = resized ? 1 : ease(4.6)
     for (const key of ['x', 'y', 'size', 'tilt', 'yaw'] as const) {
       const gap = this.goal[key] - p[key]
       p[key] += gap * e

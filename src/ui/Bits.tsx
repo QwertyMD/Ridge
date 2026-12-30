@@ -25,9 +25,9 @@ export function Cards({ items, grid }: { items: Collection[]; grid?: boolean }) 
   )
 }
 
-export function ArtistCards({ artists }: { artists: Artist[] }) {
+export function ArtistCards({ artists, grid }: { artists: Artist[]; grid?: boolean }) {
   return (
-    <ul className="cards">
+    <ul className={grid ? 'cards grid' : 'cards'}>
       {artists.map((a) => (
         <li key={a.id} className="card round">
           <Link to={a.path}>

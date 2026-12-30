@@ -6,6 +6,7 @@ import { artOf } from '../state/files'
 import { clock, player, pulse, useCurrent, usePlayer } from '../state/player'
 import { currentPalette, loadArt, useRoom } from '../state/room'
 import { setVideoMount } from '../sources/youtube'
+import sleeve from './sleeve.svg'
 import { useCalm, useNarrow, type IdleArt } from './hooks'
 
 const DOCK_TILT = 0.42
@@ -15,12 +16,14 @@ const ROOM_TILT = 0.92
  * The record. One canvas lives behind the whole app: docked at the right edge while
  * browsing, brought to the middle in the listening room.
  */
-export function Stage({ room, panel, idleArt }: {
+export function Stage({ featured, room, panel, idleArt }: {
+  featured: boolean
   room: boolean
   /** Lyrics or the queue are open, so the record makes way. */
   panel: boolean
   idleArt: IdleArt
 }) {
+  const surface = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const groove = useRef<Groove | null>(null)
   const wakeUp = useRef<() => void>(() => undefined)
@@ -94,7 +97,15 @@ export function Stage({ room, panel, idleArt }: {
       if (!g) return
       const w = innerWidth
       const h = innerHeight
-      if (room) {
+      if (featured && surface.current) {
+        // The sleeve and its exposed vinyl scroll together. Measure both in canvas space.
+        const disc = surface.current.getBoundingClientRect()
+        const frame = canvas.current!.getBoundingClientRect()
+        g.goal = {
+          x: disc.left - frame.left + disc.width / 2, y: disc.top - frame.top + disc.height / 2,
+          size: disc.width / 2, tilt: 0, yaw: 0,
+        }
+      } else if (room) {
         const frame = 64
         const clear = h - 84
         g.goal = narrow
@@ -110,36 +121,40 @@ export function Stage({ room, panel, idleArt }: {
         g.goal = { x: w / 2, y: h + w * 0.5, size: w * 0.45, tilt: DOCK_TILT, yaw: 0 }
       } else {
         // The page leaves this much free at the right; see --dock in styles.css.
-        const dock = Math.min(w * 0.31, 560)
-        const free = h - 84
-        const size = Math.min(dock * 0.62, free * 0.46)
-        g.goal = { x: w - dock * 0.4, y: free * 0.5, size, tilt: DOCK_TILT, yaw: 0 }
+        const dock = Math.min(w * 0.34, 620)
+        const free = Math.max(0, h - 84 - 78)
+        const size = Math.min(dock * 0.46, free * 0.46)
+        g.goal = { x: w - dock * 0.54, y: 78 + free * 0.45, size, tilt: DOCK_TILT, yaw: 0 }
       }
       wakeUp.current()
     }
+    setHover(null)
     turn.current = { tilt: 0, yaw: 0 }
     place()
     placeAgain.current = place
     addEventListener('resize', place)
-    return () => removeEventListener('resize', place)
-  }, [room, narrow, panel])
+    const resize = new ResizeObserver(place)
+    if (surface.current) resize.observe(surface.current)
+    if (canvas.current) resize.observe(canvas.current)
+    return () => {
+      resize.disconnect()
+      removeEventListener('resize', place)
+    }
+  }, [featured, room, narrow, panel])
 
   // Its label
-  const art = track ? artOf(track) : (idleArt?.art ?? null)
+  const art = (track ? artOf(track) : idleArt?.art) ?? sleeve
   const alt = track ? track.artAlt : idleArt?.alt
   useEffect(() => {
     let live = true
-    if (!art) groove.current?.setLabel(null)
-    else {
-      loadArt(art, alt).then(
-        (img) => {
-          if (!live) return
-          groove.current?.setLabel(img)
-          wakeUp.current()
-        },
-        () => live && groove.current?.setLabel(null),
-      )
-    }
+    loadArt(art, alt).catch(() => loadArt(sleeve)).then(
+      (img) => {
+        if (!live) return
+        groove.current?.setLabel(img)
+        wakeUp.current()
+      },
+      () => live && groove.current?.setLabel(null),
+    )
     return () => {
       live = false
     }
@@ -147,17 +162,22 @@ export function Stage({ room, panel, idleArt }: {
 
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const timeAt = (x: number, y: number) => {
-    const p = track && clock.duration ? groove.current?.hit(x, y) : null
+    if (flat || !track || !clock.duration || !canvas.current) return null
+    const frame = canvas.current.getBoundingClientRect()
+    const p = groove.current?.hit(x - frame.left, y - frame.top)
     return p === null || p === undefined ? null : p * clock.duration
   }
 
   return (
     <>
-      <canvas ref={canvas} className="stage" hidden={flat} aria-hidden="true" />
-      {(!narrow || room) && (
+      <canvas ref={canvas} className="stage" data-featured={featured || undefined} hidden={flat} aria-hidden="true" />
+      {(!narrow || room || featured) && (
         // The scrubber offers the same seeking to keyboards and screen readers.
         <div
+          ref={surface}
           className="stage-touch"
+          data-featured={featured || undefined}
+          data-panel={panel || undefined}
           data-room={room || undefined}
           data-seek={hover ? '' : undefined}
           aria-hidden="true"
@@ -193,7 +213,10 @@ export function Stage({ room, panel, idleArt }: {
             wakeUp.current()
           }}
           onPointerLeave={() => setHover(null)}
-        />
+          onPointerCancel={() => { press.current = null }}
+        >
+          {flat && <div className="vinyl"><img src={art} alt="" /></div>}
+        </div>
       )}
       {hover && (
         <span className="needle-time" style={{ left: hover.x, top: hover.y }}>
