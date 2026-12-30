@@ -19,7 +19,7 @@ interface Ui {
   menu: MenuState | null
   /** Tracks waiting for a playlist to be chosen. */
   picking: Track[] | null
-  panel: 'lyrics' | 'queue' | null
+  panel: 'lyrics' | 'queue' | 'visualizer' | null
   openMenu: (m: MenuState) => void
   closeMenu: () => void
   pick: (tracks: Track[] | null) => void

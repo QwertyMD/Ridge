@@ -175,6 +175,7 @@ export class Groove {
   private artTex: WebGLTexture
   private hasArt = 0
   private labelScale = 0
+  private slide = 0
   private shaped = new Uint8Array(BINS * 4)
   private target = new Uint8Array(BINS * 4)
   private seenVersion = -1
@@ -269,12 +270,12 @@ export class Groove {
     if (!this.pose) return null
     const { x: cx, y: cy, size, tilt, yaw } = this.pose
     const lens = 0.32
-    const sx = (x - cx) / size
+    const sx = (x - cx) / size + this.slide
     const sy = (cy - y) / size
     const [s, c] = [Math.sin(tilt), Math.cos(tilt)]
     const py = sy / (c - lens * sy * s)
     const px = sx * (1 + lens * py * s)
-    return progressAt(px, py, this.turns, this.rotation + yaw)
+    return progressAt(px, py, this.turns, this.rotation + yaw + this.slide)
   }
 
   /** Returns true while something is still moving. */
@@ -284,6 +285,7 @@ export class Groove {
     duration: number
     playing: boolean
     calm: boolean
+    featured: boolean
     bass: number
   }): boolean {
     const { gl, canvas } = this
@@ -356,13 +358,16 @@ export class Groove {
     // Position under the needle decides the rotation.
     const turns = turnsFor(view.duration)
     if (turns !== this.turns) this.turns = turns
-    const wantRot = rotationFor(view.progress, turns, this.needle)
+    const wantRot = view.calm ? this.needle : rotationFor(view.progress, turns, this.needle)
     const gap = Math.atan2(Math.sin(wantRot - this.rotation), Math.cos(wantRot - this.rotation))
     this.rotation += gap * ease(12)
     if (Math.abs(gap) > 0.001) moving = true
 
     this.labelScale += (1 - this.labelScale) * ease(6)
     if (this.labelScale < 0.995) moving = true
+    else this.labelScale = 1
+    // Roll each new pressing out from behind its sleeve.
+    this.slide = view.featured ? (1 - this.labelScale) * 1.35 : 0
 
     // Drawing
     const disc = mix(this.ground, this.ink, 0.035)
@@ -373,11 +378,11 @@ export class Groove {
     const common = (prog: Program) => {
       prog.use()
       prog.set2('uView', w, h)
-      prog.set2('uCentre', p.x, h - p.y)
+      prog.set2('uCentre', p.x - p.size * this.slide, h - p.y)
       prog.set('uScale', p.size)
       prog.set('uTilt', p.tilt)
       prog.set('uYaw', p.yaw)
-      prog.set('uRot', this.rotation)
+      prog.set('uRot', this.rotation + this.slide)
       prog.set('uTurns', this.turns)
       prog.set('uAmp', 0.13)
       prog.set('uSwell', 0.07)
@@ -424,7 +429,7 @@ export class Groove {
     common(this.label)
     this.label.set('uRadius', R_LABEL * (0.7 + 0.3 * this.labelScale))
     this.label.set('uLift', 0.004)
-    this.label.set('uSpin', this.rotation - this.needle)
+    this.label.set('uSpin', this.rotation + this.slide - this.needle)
     this.label.set('uHasArt', this.hasArt * this.labelScale)
     this.label.tex('uArt', 2, this.artTex)
     gl.bindVertexArray(this.fan)

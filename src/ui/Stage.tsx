@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { orbitPose } from '../gl/orbit'
 import { Groove } from '../gl/groove'
 import { clockTime } from '../lib/format'
 import { cut } from '../state/cut'
@@ -16,7 +17,8 @@ const ROOM_TILT = 0.92
  * The record. One canvas lives behind the whole app: docked at the right edge while
  * browsing, brought to the middle in the listening room.
  */
-export function Stage({ featured, room, panel, idleArt }: {
+export function Stage({ featured, room, panel, visualizer, idleArt }: {
+  visualizer: boolean
   featured: boolean
   room: boolean
   /** Lyrics or the queue are open, so the record makes way. */
@@ -34,8 +36,8 @@ export function Stage({ featured, room, panel, idleArt }: {
   const track = useCurrent()
   const narrow = useNarrow()
   const calm = useCalm()
-  const state = useRef({ calm, hasTrack: false })
-  state.current = { calm, hasTrack: Boolean(track) }
+  const state = useRef({ calm, featured, hasTrack: false })
+  state.current = { calm, featured, hasTrack: Boolean(track) }
 
   useEffect(() => {
     const el = canvas.current
@@ -60,6 +62,7 @@ export function Stage({ featured, room, panel, idleArt }: {
         duration: state.current.hasTrack ? clock.duration : 0,
         playing,
         calm: state.current.calm,
+        featured: state.current.featured,
         bass: pulse.bass,
       })
       const changed = version !== cut.version
@@ -105,13 +108,16 @@ export function Stage({ featured, room, panel, idleArt }: {
           x: disc.left - frame.left + disc.width / 2, y: disc.top - frame.top + disc.height / 2,
           size: disc.width / 2, tilt: 0, yaw: 0,
         }
+      } else if (visualizer) {
+        g.goal = { ...orbitPose(w, h), yaw: turn.current.yaw }
       } else if (room) {
         const frame = 64
-        const clear = h - 84
+        const clear = h - 108
+        const edge = Math.max(frame + 24, Math.min(h * .6, h - 296))
         g.goal = narrow
           ? panel
             ? { x: w / 2, y: h * 2, size: w * 0.4, tilt: 0.8, yaw: 0 }
-            : { x: w / 2, y: (frame + h * 0.6) / 2, size: Math.min(w * 0.5, (h * 0.6 - frame) * 0.62), tilt: 0.85, yaw: 0 }
+            : { x: w / 2, y: (frame + edge) / 2, size: Math.min(w * 0.48, (edge - frame) * 0.58), tilt: 0.85, yaw: 0 }
           : panel
             ? { x: w * 0.72, y: clear * 0.54, size: Math.min(w * 0.26, clear * 0.62), tilt: ROOM_TILT, yaw: 0 }
             : { x: w * 0.58, y: clear * 0.5, size: Math.min(w * 0.33, clear * 0.57), tilt: ROOM_TILT, yaw: 0 }
@@ -122,9 +128,9 @@ export function Stage({ featured, room, panel, idleArt }: {
       } else {
         // The page leaves this much free at the right; see --dock in styles.css.
         const dock = Math.min(w * 0.34, 620)
-        const free = Math.max(0, h - 84 - 78)
+        const free = Math.max(0, h - 108 - 94)
         const size = Math.min(dock * 0.46, free * 0.46)
-        g.goal = { x: w - dock * 0.54, y: 78 + free * 0.45, size, tilt: DOCK_TILT, yaw: 0 }
+        g.goal = { x: w - dock * 0.54, y: 94 + free * 0.45, size, tilt: DOCK_TILT, yaw: 0 }
       }
       wakeUp.current()
     }
@@ -140,7 +146,7 @@ export function Stage({ featured, room, panel, idleArt }: {
       resize.disconnect()
       removeEventListener('resize', place)
     }
-  }, [featured, room, narrow, panel])
+  }, [featured, room, narrow, panel, visualizer, calm])
 
   // Its label
   const art = (track ? artOf(track) : idleArt?.art) ?? sleeve
@@ -177,6 +183,7 @@ export function Stage({ featured, room, panel, idleArt }: {
           ref={surface}
           className="stage-touch"
           data-featured={featured || undefined}
+          data-orbit={visualizer || undefined}
           data-panel={panel || undefined}
           data-room={room || undefined}
           data-seek={hover ? '' : undefined}

@@ -154,7 +154,7 @@ export function Room({ leave }: { leave: () => void }) {
   if (!track) return null
 
   return (
-    <div className="room" ref={root} tabIndex={-1} role="main" aria-label="Full view">
+    <div className="room" data-orbit={panel === 'visualizer' || undefined} ref={root} tabIndex={-1} role="main" aria-label="Full view">
       <div className="room-top">
         <button className="button" onClick={leave}><Collapse size={16} /> Close</button>
         {document.fullscreenEnabled && (
@@ -166,8 +166,8 @@ export function Room({ leave }: { leave: () => void }) {
           </button>
         )}
       </div>
-      <div className="room-words" data-panel={panel ?? undefined}>
-        <div className="room-title">
+      <div className="room-words" data-panel={panel && panel !== 'visualizer' ? panel : undefined}>
+        <div key={track.id} className="room-title">
           <h1 data-long={track.title.length > 26 || undefined}>{track.title}</h1>
           <p>
             {track.artistPath ? <Link to={track.artistPath}>{track.artist}</Link> : track.artist}

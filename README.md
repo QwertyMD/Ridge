@@ -41,6 +41,10 @@ Things to know:
 
 ## The record
 
+Drag the tuner scale to switch sections. On desktop you can also turn the knob or click it to advance. Swipe the sleeve to change tracks. Drag the wave below the playback controls to seek, or focus it and use the arrow keys for five-second jumps.
+
+With a track loaded, press `V` or tap the waveform icon in full view to open the visualizer. Press `Esc` to return to browsing. The player follows your device’s reduced motion setting.
+
 For your own files, the ridges are the real loudness of the song. Pages may not read the sound of YouTube's player, so for those songs the ridges are made up: they follow the song's real tempo when Deezer knows it, and are always the same for the same song.
 
 ## Your library
@@ -49,7 +53,7 @@ Favorites, playlists, saved albums and history are kept in this browser. Setting
 
 ## Keys
 
-Space plays and pauses, Shift with the arrows changes song, `/` searches, `F` opens the full view, `L` lyrics, `Q` queue, `H` favorites the song, `M` mutes, `S` shuffles, `R` repeats.
+Space plays and pauses, Shift with the arrows changes song, `/` searches, `F` opens the full view, `V` visualizer, `L` lyrics, `Q` queue, `H` favorites the song, `M` mutes, `S` shuffles, `R` repeats.
 
 ## Code
 

@@ -73,23 +73,15 @@ export const clock = { time: 0, duration: 0 }
 const watchers = new Set<() => void>()
 const announce = () => watchers.forEach((w) => w())
 
+/** Visual controls can follow the playback clock without rendering React on every frame. */
+export function watchClock(watch: () => void) {
+  watchers.add(watch)
+  return () => { watchers.delete(watch) }
+}
+
 /** Re-renders once per whole second, not once per frame. */
-export const useSecond = () =>
-  useSyncExternalStore(
-    (w) => {
-      watchers.add(w)
-      return () => watchers.delete(w)
-    },
-    () => Math.floor(clock.time),
-  )
-export const useDuration = () =>
-  useSyncExternalStore(
-    (w) => {
-      watchers.add(w)
-      return () => watchers.delete(w)
-    },
-    () => clock.duration,
-  )
+export const useSecond = () => useSyncExternalStore(watchClock, () => Math.floor(clock.time))
+export const useDuration = () => useSyncExternalStore(watchClock, () => clock.duration)
 
 /* ------------------------------------------------------------ audio graph */
 

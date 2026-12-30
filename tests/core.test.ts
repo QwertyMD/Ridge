@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { orbitPose } from '../src/gl/orbit'
 import { contrast, paletteFrom, RESTING } from '../src/lib/color'
 import { clockTime } from '../src/lib/format'
 import { angleAt, progressAt, radiusAt, rotationFor, turnsFor } from '../src/lib/spiral'
@@ -8,6 +9,18 @@ import { videoIdIn } from '../src/sources/youtube'
 
 const image = (...blocks: [number, number, number, number][]) =>
   new Uint8ClampedArray(blocks.flatMap(([r, g, b, n]) => Array.from({ length: n }, () => [r, g, b, 255]).flat()))
+
+describe('visualizer layout', () => {
+  it.each([[320, 630, 166], [390, 844, 166], [960, 610, 108], [1440, 900, 108]])(
+    'centres the record and leaves room for the title at %i × %i', (width, height, bar) => {
+      const { x, y, size } = orbitPose(width, height)
+      expect(x).toBe(width / 2)
+      expect(size).toBeGreaterThan(60)
+      expect(y - 2 * size).toBeGreaterThan(0)
+      expect(y + 2 * size).toBeLessThan(height - bar - 70)
+    },
+  )
+})
 
 describe('palette', () => {
   it('stays dark and readable for any cover', () => {

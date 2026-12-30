@@ -4,7 +4,7 @@ import { toast } from '../state/ui'
 import { Section } from '../ui/Bits'
 
 const KEYS: [string, string][] = [
-  ['Space', 'Play or pause'], ['Shift and arrows', 'Previous or next song'], ['F', 'Full view'], ['L', 'Lyrics'],
+  ['Space', 'Play or pause'], ['Shift and arrows', 'Previous or next song'], ['F', 'Full view'], ['V', 'Visualizer'], ['L', 'Lyrics'],
   ['Q', 'Queue'], ['H', 'Favorite this song'], ['S', 'Shuffle'], ['R', 'Repeat'], ['M', 'Mute'], ['/', 'Search'],
 ]
 

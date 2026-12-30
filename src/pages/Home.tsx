@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link } from 'react-router'
 import { clockTime } from '../lib/format'
 import { useLoad } from '../lib/cache'
@@ -8,7 +8,7 @@ import { player, useCurrent, usePlayer } from '../state/player'
 import type { Track } from '../types'
 import { Art, TrackArt } from '../ui/Art'
 import { ArtistCards, CardGhost, Cards, Loading, RowGhost, Section, SongCards } from '../ui/Bits'
-import { useIdleCover, useListeningRoom } from '../ui/hooks'
+import { useCalm, useIdleCover, useListeningRoom } from '../ui/hooks'
 import { Collapse, Expand, Left, Pause, Play, Right, Wave } from '../ui/icons'
 import { FavoriteButton, MoreButton, TrackList } from '../ui/Tracks'
 
@@ -106,11 +106,83 @@ function GenrePicker({ genre, onChange }: { genre: number; onChange: (id: number
   )
 }
 
+function Sleeve({ track, current, flip }: { track: Track; current: boolean; flip: (step: number) => void }) {
+  const { enter } = useListeningRoom()
+  const calm = useCalm()
+  const start = useRef<number | null>(null)
+  const moved = useRef(false)
+  const reset = (el: HTMLElement) => {
+    el.style.removeProperty('--drag')
+    el.style.removeProperty('--turn')
+    el.style.removeProperty('--tilt')
+    el.style.removeProperty('--shine')
+    el.removeAttribute('data-drag')
+  }
+  const gestures = {
+    draggable: false,
+    onPointerDown(e: React.PointerEvent<HTMLElement>) {
+      if (e.button !== 0 || !e.isPrimary) return
+      moved.current = false
+      start.current = e.clientX
+      e.currentTarget.setPointerCapture(e.pointerId)
+    },
+    onPointerMove(e: React.PointerEvent<HTMLElement>) {
+      if (!e.isPrimary) return
+      const el = e.currentTarget
+      if (start.current !== null) {
+        const dx = e.clientX - start.current
+        if (Math.abs(dx) > 6) moved.current = true
+        if (moved.current && !calm) {
+          el.setAttribute('data-drag', '')
+          el.style.setProperty('--drag', `${Math.tanh(dx / 150) * 75}px`)
+          el.style.setProperty('--turn', `${Math.tanh(dx / 150) * -13}deg`)
+        }
+      } else if (e.pointerType === 'mouse' && !calm) {
+        const rect = el.getBoundingClientRect()
+        const x = (e.clientX - rect.left) / rect.width
+        const y = (e.clientY - rect.top) / rect.height
+        el.style.setProperty('--turn', `${(x - .5) * 14}deg`)
+        el.style.setProperty('--tilt', `${(.5 - y) * 14}deg`)
+        el.style.setProperty('--shine', `${x * 100}% ${y * 100}%`)
+      }
+    },
+    onPointerUp(e: React.PointerEvent<HTMLElement>) {
+      if (!e.isPrimary || start.current === null) return
+      const dx = e.clientX - start.current
+      start.current = null
+      reset(e.currentTarget)
+      if (Math.abs(dx) > 42) {
+        moved.current = true
+        flip(dx < 0 ? 1 : -1)
+      }
+    },
+    onPointerLeave(e: React.PointerEvent<HTMLElement>) {
+      if (start.current === null) reset(e.currentTarget)
+    },
+    onPointerCancel(e: React.PointerEvent<HTMLElement>) {
+      start.current = null
+      reset(e.currentTarget)
+    },
+    onClick(e: MouseEvent<HTMLElement>) {
+      if (moved.current && e.detail) e.preventDefault()
+      else if (current) enter()
+    },
+  }
+  const cover = <TrackArt key={track.id} track={track} eager />
+  return current ? (
+    <button className="sleeve" {...gestures} aria-label="Open full view">{cover}</button>
+  ) : track.album?.path ? (
+    <Link className="sleeve" {...gestures} to={track.album.path} aria-label={`View album ${track.album.title}`}>{cover}</Link>
+  ) : <div className="sleeve" {...gestures}>{cover}</div>
+}
+
 /** The song on the record, named as large as it will go. Starts as the most played song today. */
 function Hero({ songs, loading }: { songs: Track[]; loading: boolean }) {
   const current = useCurrent()
   const playing = usePlayer((s) => s.playing)
   const { enter } = useListeningRoom()
+  const queue = usePlayer((s) => s.queue)
+  const position = usePlayer((s) => s.index)
   const [slide, setSlide] = useState(0)
   const total = Math.min(5, songs.length)
   const index = slide < total ? slide : 0
@@ -136,14 +208,20 @@ function Hero({ songs, loading }: { songs: Track[]; loading: boolean }) {
   const title = track.title.replace(/\s*[([].*$/, '') || track.title
   const size = title.length > 26 ? 's' : title.length > 13 ? 'm' : title.length > 7 ? 'l' : undefined
   const on = Boolean(current) && playing
-  const cover = <TrackArt key={track.id} track={track} eager />
+  const flip = (step: number) => {
+    if (!current) setSlide((index + total + step) % total)
+    else if (step > 0) player.next()
+    else if (position > 0) player.jump(position - 1)
+    else player.seek(0)
+  }
+  const choices = current ? queue.slice(position + 1, position + 5) : songs.slice(0, total)
   return (
-    <section className="hero" aria-label={current ? 'On the record' : 'Featured tracks'}>
+    <section className="hero" data-playing={on || undefined} aria-label={current ? 'On the record' : 'Featured tracks'}>
       <div className="feature">
         <div className="eyebrow"><Wave size={20} /> {current ? (playing ? 'Now playing' : 'On the record') : 'Featured track'}</div>
         <div aria-live="polite" aria-atomic="true" className="feature-title">
-          <h1 title={track.title} data-size={size}>{title}</h1>
-          <p>
+          <h1 key={track.id} title={track.title} data-size={size}>{title}</h1>
+          <p key={track.artist}>
             {track.artistPath ? <Link to={track.artistPath}>{track.artist}</Link> : <span>{track.artist}</span>}
             {track.duration > 0 && <small>{clockTime(track.duration)}</small>}
           </p>
@@ -155,30 +233,35 @@ function Hero({ songs, loading }: { songs: Track[]; loading: boolean }) {
           <FavoriteButton track={track} size={21} />
           <MoreButton track={track} />
         </div>
-        {current ? (
-          <button className="open-room" onClick={enter}><Expand size={16} /> Full view</button>
-        ) : total > 1 && (
-          <div className="rotation" role="group" aria-label="Choose featured track">
-            <button className="icon-button" aria-label="Previous featured track" onClick={() => setSlide((index + total - 1) % total)}><Left size={16} /></button>
-            <button className="icon-button" aria-label="Next featured track" onClick={() => setSlide((index + 1) % total)}><Right size={16} /></button>
-            <span className="position">{String(index + 1).padStart(2, '0')}</span>
-            {songs.slice(0, total).map((song, i) => (
-              <button
-                className="tick" key={song.id} aria-label={`Feature ${song.title} by ${song.artist}`}
-                aria-pressed={i === index} onClick={() => setSlide(i)}
-              >
-                <span aria-hidden="true" className="preview"><TrackArt track={song} /></span>
-              </button>
-            ))}
-            <span className="position">{String(total).padStart(2, '0')}</span>
+        {(current || total > 1) && (
+          <div className="rotation" role="group" aria-label={current ? 'Up next' : 'Choose featured track'}>
+            {current ? (
+              <button className="open-room" onClick={enter}><Expand size={16} /> Full view</button>
+            ) : (
+              <>
+                <button className="icon-button" aria-label="Previous featured track" onClick={() => flip(-1)}><Left size={16} /></button>
+                <button className="icon-button" aria-label="Next featured track" onClick={() => flip(1)}><Right size={16} /></button>
+              </>
+            )}
+            <div className="mini-sleeves">
+              {choices.map((song, i) => (
+                <button
+                  className="tick" key={`${song.id}:${i}`} title={`${song.title} · ${song.artist}`}
+                  aria-label={`${current ? 'Play' : 'Feature'} ${song.title} by ${song.artist}`}
+                  aria-pressed={current ? undefined : i === index}
+                  onClick={() => current ? player.jump(position + i + 1) : setSlide(i)}
+                >
+                  <TrackArt track={song} />
+                </button>
+              ))}
+            </div>
+            {current ? choices.length > 0 && <span className="position">Up next</span> : (
+              <span className="position"><b>0{index + 1}</b> / 0{total}</span>
+            )}
           </div>
         )}
       </div>
-      {current ? (
-        <button className="sleeve" onClick={enter} aria-label="Open full view">{cover}</button>
-      ) : track.album?.path ? (
-        <Link className="sleeve" to={track.album.path} aria-label={`View album ${track.album.title}`}>{cover}</Link>
-      ) : <div className="sleeve">{cover}</div>}
+      <Sleeve track={track} current={!!current} flip={flip} />
     </section>
   )
 }
