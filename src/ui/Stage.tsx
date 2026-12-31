@@ -4,7 +4,7 @@ import { Groove } from '../gl/groove'
 import { clockTime } from '../lib/format'
 import { cut } from '../state/cut'
 import { artOf } from '../state/files'
-import { clock, player, pulse, useCurrent, usePlayer } from '../state/player'
+import { clock, player, pulse, useCurrent, usePlayer, watchClock } from '../state/player'
 import { currentPalette, loadArt, useRoom } from '../state/room'
 import { setVideoMount } from '../sources/youtube'
 import sleeve from './sleeve.svg'
@@ -75,8 +75,9 @@ export function Stage({ featured, room, panel, visualizer, idleArt }: {
       frame = requestAnimationFrame(loop)
     }
     wakeUp.current = wake
-    const offs = [usePlayer.subscribe(wake), useRoom.subscribe(wake)]
-    // Seeking while paused changes only the clock and the cut.
+    // A paused seek changes the clock without recording new grooves.
+    const offs = [usePlayer.subscribe(wake), useRoom.subscribe(wake), watchClock(wake)]
+    // A saved cut may finish loading while playback is paused.
     const poll = setInterval(() => version !== cut.version && wake(), 400)
     const lost = (e: Event) => {
       e.preventDefault()
