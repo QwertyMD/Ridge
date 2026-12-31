@@ -10,10 +10,11 @@ import { BINS, cut, relief } from '../state/cut'
 
 const PULSES = 96
 const SEGMENTS_PER_TURN = 200
+const TIP_SEGMENTS = 3
 
 const GEOMETRY = `
 uniform vec2 uView, uCentre;
-uniform float uScale, uTilt, uYaw, uRot, uTurns, uAmp, uSwell;
+uniform float uScale, uTilt, uYaw, uRot, uTurns, uHead, uAmp, uSwell;
 uniform sampler2D uCut, uPulse;
 const float TAU = 6.28318530718;
 const float LENS = 0.32;
@@ -21,10 +22,17 @@ const float LENS = 0.32;
 float swellAt(float r) {
   return texture(uPulse, vec2(clamp((r - ${R_LABEL}) / ${(1 - R_LABEL).toFixed(3)}, 0., 1.), .5)).r;
 }
+// Measure the trail in turns so it stays the same length on every record.
+float trailAt(float behind) {
+  float tip = smoothstep(-${TIP_SEGMENTS / SEGMENTS_PER_TURN}, 0., behind);
+  return tip * (1. - smoothstep(.04, 1., behind));
+}
 vec3 grooveAt(float p) {
   float a = TAU * uTurns * p + uRot + uYaw;
   float r = mix(${R_OUT}, ${R_IN}, p);
-  float h = texture(uCut, vec2(p, .5)).r * uAmp + swellAt(r) * uSwell;
+  float behind = (uHead - p) * uTurns;
+  float lift = trailAt(behind) * smoothstep(0., .06, behind);
+  float h = texture(uCut, vec2(p, .5)).r * uAmp * mix(.06, 1., lift) + swellAt(r) * uSwell;
   return vec3(r * cos(a), r * sin(a), h);
 }
 /** Returns view position in xy, depth in z, perspective divisor in w. */
@@ -44,9 +52,9 @@ vec4 project(vec3 v) {
 const LINE_VS = `#version 300 es
 precision highp float;
 in vec2 a;
-uniform float uWidth, uHead, uSegments;
+uniform float uWidth, uSegments;
 ${GEOMETRY}
-out float vHeard; out float vHigh; out float vGlow; out float vSide;
+out float vHeard; out float vHigh; out float vTrail; out float vGlow; out float vSide;
 void main() {
   float p = a.x / uSegments;
   float d = 1. / (uTurns * ${SEGMENTS_PER_TURN}.);
@@ -58,8 +66,10 @@ void main() {
   vec4 s = texture(uCut, vec2(p, .5));
   vHeard = s.b; vHigh = s.r; vSide = a.y;
   float behind = (uHead - p) * uTurns;
-  vGlow = behind >= 0. ? exp(-behind * 7.) * s.b : 0.;
-  float w = uWidth * (mix(.75, 1.25, vHeard) + vGlow * 1.9);
+  float trail = trailAt(behind);
+  vTrail = trail * vHeard;
+  vGlow = trail * exp(-max(behind, 0.) * 14.);
+  float w = uWidth * (mix(.7, .85, vHeard) + vTrail * .65 + vGlow * 1.8);
   gl_Position = here;
   gl_Position.xy += vec2(-dir.y, dir.x) * a.y * w / uView * here.w;
   gl_Position.z -= .0016 * here.w;
@@ -67,19 +77,20 @@ void main() {
 
 const LINE_FS = `#version 300 es
 precision highp float;
-in float vHeard; in float vHigh; in float vGlow; in float vSide;
+in float vHeard; in float vHigh; in float vTrail; in float vGlow; in float vSide;
 uniform vec3 uDisc, uInk, uAccent, uSecond;
 uniform float uHalo;
 out vec4 o;
 void main() {
-  vec3 faint = mix(uDisc, uInk, .13);
+  vec3 faint = mix(uDisc, uInk, .085);
+  vec3 etched = mix(uDisc, mix(uInk, uAccent, .45), .17 + .04 * vHigh);
   // Quiet passages take the second colour, loud ones the accent, peaks go white.
   vec3 line = mix(uSecond, uAccent, smoothstep(.12, .6, vHigh));
   line = mix(line, uInk, smoothstep(.72, 1., vHigh) * .75);
-  vec3 c = mix(faint, line, vHeard);
+  vec3 c = mix(mix(faint, etched, vHeard), line, vTrail);
   c = mix(c, uInk, clamp(vGlow * 1.2, 0., 1.));
   // The halo pass adds light and nothing else.
-  float a = uHalo > 0. ? pow(1. - abs(vSide), 2.) * uHalo * vHeard * (.25 + vHigh + vGlow * 1.6) : 1.;
+  float a = uHalo > 0. ? pow(1. - abs(vSide), 2.) * uHalo * (vTrail * (.35 + vHigh) + vGlow * 1.6) : 1.;
   o = vec4(c * a, uHalo > 0. ? 0. : 1.);
 }`
 
@@ -384,8 +395,9 @@ export class Groove {
       prog.set('uYaw', p.yaw)
       prog.set('uRot', this.rotation + this.slide)
       prog.set('uTurns', this.turns)
-      prog.set('uAmp', 0.13)
-      prog.set('uSwell', 0.07)
+      prog.set('uHead', view.duration ? view.progress : -1)
+      prog.set('uAmp', 0.052)
+      prog.set('uSwell', 0.012)
       prog.tex('uCut', 0, this.cutTex)
       prog.tex('uPulse', 1, this.pulseTex)
       prog.set3('uDisc', disc)
@@ -413,18 +425,22 @@ export class Groove {
     this.line.set('uSegments', segments)
     const width = Math.max(1, p.size / 420) * 1.15
     this.line.set('uWidth', width)
-    this.line.set('uHead', view.duration ? view.progress : -1)
     this.line.set('uHalo', 0)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, count)
-    // Same line again, wide and additive: the glow.
-    gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE)
-    gl.depthMask(false)
-    this.line.set('uWidth', width * 7)
-    this.line.set('uHalo', 0.2 + Math.min(1, view.bass) * 0.22)
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, count)
-    gl.depthMask(true)
-    gl.disable(gl.BLEND)
+    // Same line again, wide and additive: the glow. Only the latest turn emits light.
+    if (view.duration) {
+      const head = view.progress * segments
+      const start = Math.max(0, Math.floor(head) - SEGMENTS_PER_TURN)
+      const end = Math.min(segments, Math.ceil(head) + TIP_SEGMENTS)
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.ONE, gl.ONE)
+      gl.depthMask(false)
+      this.line.set('uWidth', width * 7)
+      this.line.set('uHalo', 0.2 + Math.min(1, view.bass) * 0.22)
+      gl.drawArrays(gl.TRIANGLE_STRIP, start * 2, (end - start + 1) * 2)
+      gl.depthMask(true)
+      gl.disable(gl.BLEND)
+    }
 
     common(this.label)
     this.label.set('uRadius', R_LABEL * (0.7 + 0.3 * this.labelScale))
