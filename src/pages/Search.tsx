@@ -1,5 +1,5 @@
 import { useSearchParams } from 'react-router'
-import { useLoad } from '../lib/cache'
+import { normKey, useLoad } from '../lib/cache'
 import { searchAlbums, searchArtists, searchPlaylists, searchSongs } from '../sources/catalogue'
 import { searchYoutube, videoFromLink, videoIdIn } from '../sources/youtube'
 import { useFiles } from '../state/files'
@@ -13,7 +13,7 @@ export function SearchPage() {
 }
 
 function PastedVideo({ link }: { link: string }) {
-  const video = useLoad(`paste:${link}`, () => videoFromLink(link))
+  const video = useLoad(`paste:${videoIdIn(link) ?? link}`, () => videoFromLink(link))
   return (
     <Loading of={video} ghost={<RowGhost n={1} />} problem="YouTube did not answer.">
       {(track) =>
@@ -24,11 +24,12 @@ function PastedVideo({ link }: { link: string }) {
 }
 
 function Results({ q }: { q: string }) {
-  const songs = useLoad(`s:t:${q}`, () => searchSongs(q))
-  const artists = useLoad(`s:a:${q}`, () => searchArtists(q))
-  const albums = useLoad(`s:l:${q}`, () => searchAlbums(q))
-  const playlists = useLoad(`s:p:${q}`, () => searchPlaylists(q))
-  const videos = useLoad(`s:v:${q}`, () => searchYoutube(q))
+  const key = normKey(q)
+  const songs = useLoad(`s:t:${key}`, () => searchSongs(q))
+  const artists = useLoad(`s:a:${key}`, () => searchArtists(q))
+  const albums = useLoad(`s:l:${key}`, () => searchAlbums(q))
+  const playlists = useLoad(`s:p:${key}`, () => searchPlaylists(q))
+  const videos = useLoad(`s:v:${key}`, () => searchYoutube(q))
   const needle = q.toLowerCase()
   const own = useFiles((s) => s.list).filter((t) => `${t.title} ${t.artist} ${t.album?.title ?? ''}`.toLowerCase().includes(needle))
 

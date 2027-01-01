@@ -1,4 +1,4 @@
-import { cached, getJson, HttpError } from '../lib/cache'
+import { cached, DAY, getJson, HttpError } from '../lib/cache'
 import type { Track } from '../types'
 
 export interface Line {
@@ -44,26 +44,30 @@ export function searchTerms(track: Pick<Track, 'title' | 'artist'>): { artist: s
 const plainName = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
 export function lyricsFor(track: Track): Promise<Lyrics | null> {
-  return cached(`lyrics:${track.id}`, async () => {
-    const { artist, title } = searchTerms(track)
-    const query = new URLSearchParams({ track_name: title, artist_name: artist })
-    let found: Raw[]
-    try {
-      found = await getJson<Raw[]>(`https://lrclib.net/api/search?${query}`)
-    } catch (error) {
-      if (error instanceof HttpError && error.status < 500) return null
-      throw error
-    }
-    const matches = found.filter(
-      (r) => !r.instrumental && (r.plainLyrics || r.syncedLyrics) && plainName(r.trackName).includes(plainName(title)),
-    )
-    if (!matches.length) return null
-    // Timing only holds for the same recording.
-    const timed = matches.find((r) => r.syncedLyrics && Math.abs(r.duration - track.duration) <= 3)
-    const best = timed ?? matches[0]
-    return {
-      synced: timed?.syncedLyrics ? parseLrc(timed.syncedLyrics) : null,
-      plain: best.plainLyrics ?? best.syncedLyrics?.replace(/\[[^\]]*\]\s?/g, '') ?? null,
-    }
-  })
+  return cached(
+    `v1:lyrics:${track.id}`,
+    async () => {
+      const { artist, title } = searchTerms(track)
+      const query = new URLSearchParams({ track_name: title, artist_name: artist })
+      let found: Raw[]
+      try {
+        found = await getJson<Raw[]>(`https://lrclib.net/api/search?${query}`)
+      } catch (error) {
+        if (error instanceof HttpError && error.status < 500) return null
+        throw error
+      }
+      const matches = found.filter(
+        (r) => !r.instrumental && (r.plainLyrics || r.syncedLyrics) && plainName(r.trackName).includes(plainName(title)),
+      )
+      if (!matches.length) return null
+      // Timing only holds for the same recording.
+      const timed = matches.find((r) => r.syncedLyrics && Math.abs(r.duration - track.duration) <= 3)
+      const best = timed ?? matches[0]
+      return {
+        synced: timed?.syncedLyrics ? parseLrc(timed.syncedLyrics) : null,
+        plain: best.plainLyrics ?? best.syncedLyrics?.replace(/\[[^\]]*\]\s?/g, '') ?? null,
+      }
+    },
+    { ttl: 30 * DAY, emptyTtl: 7 * DAY, persist: true },
+  )
 }

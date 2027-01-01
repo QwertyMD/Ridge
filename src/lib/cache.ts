@@ -1,33 +1,175 @@
 import { useEffect, useState } from 'react'
+import { db, type CacheRow } from '../state/db'
 
-const MINUTE = 60_000
+export const MINUTE = 60_000
+export const HOUR = 60 * MINUTE
+export const DAY = 24 * HOUR
+
+export const normKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
+
+export interface CacheOptions {
+  ttl?: number
+  persist?: boolean
+  /** Separate TTL when resolved value is null or an empty array. */
+  emptyTtl?: number
+  /** Serve expired persisted value if network reload fails. Defaults to true when persist is true. */
+  fallback?: boolean
+}
+
+const MAX_MEMORY = 500
+const MAX_PERSISTED = 400
+const PRUNE_EVERY = 20
 
 interface Entry {
   at: number
+  until: number
   value?: unknown
   pending?: Promise<unknown>
 }
 const entries = new Map<string, Entry>()
 
-export function cached<T>(key: string, load: () => Promise<T>, ttl = 15 * MINUTE): Promise<T> {
+const setMemory = (key: string, entry: Entry) => {
+  entries.delete(key)
+  entries.set(key, entry)
+  while (entries.size > MAX_MEMORY) entries.delete(entries.keys().next().value!)
+}
+
+let writes = 0
+async function prunePersisted() {
+  const d = await db()
+  const tx = d.transaction('cache', 'readwrite')
+  const index = tx.store.index('at')
+  const now = Date.now()
+  let count = await tx.store.count()
+  for (let cursor = await index.openCursor(); cursor; cursor = await cursor.continue()) {
+    if (cursor.value.until <= now || count > MAX_PERSISTED) {
+      await cursor.delete()
+      count--
+    }
+  }
+  await tx.done
+}
+
+async function writePersisted(row: CacheRow) {
+  try {
+    await (await db()).put('cache', row)
+    if (++writes % PRUNE_EVERY === 0) await prunePersisted()
+  } catch {
+    // Private windows or quota limits simply skip persistence.
+  }
+}
+
+export function cached<T>(
+  key: string,
+  load: () => Promise<T>,
+  options: number | CacheOptions = 15 * MINUTE,
+): Promise<T> {
+  const opts: CacheOptions = typeof options === 'number' ? { ttl: options } : options
+  const ttl = opts.ttl ?? 15 * MINUTE
+  const persist = opts.persist ?? false
+  const emptyTtl = opts.emptyTtl
+  const fallback = opts.fallback ?? persist
+
   const hit = entries.get(key)
   if (hit?.pending) return hit.pending as Promise<T>
-  if (hit && hit.value !== undefined && Date.now() - hit.at < ttl) return Promise.resolve(hit.value as T)
-  const pending = load().then(
-    (value) => {
-      entries.set(key, { at: Date.now(), value })
+  if (hit && hit.value !== undefined && Date.now() < hit.until) {
+    setMemory(key, hit)
+    return Promise.resolve(hit.value as T)
+  }
+
+  const pending = (async () => {
+    let stale = hit?.value as T | undefined
+    if (persist && typeof indexedDB !== 'undefined') {
+      try {
+        const row = await (await db()).get('cache', key)
+        if (row && row.value !== undefined) {
+          if (Date.now() < row.until) {
+            setMemory(key, { at: row.at, until: row.until, value: row.value })
+            return row.value as T
+          }
+          stale = row.value as T
+        }
+      } catch {
+        // Ignore IDB read failures and fall through to network.
+      }
+    }
+    try {
+      const value = await load()
+      const isEmpty = value === null || (Array.isArray(value) && value.length === 0)
+      const span = isEmpty && emptyTtl !== undefined ? emptyTtl : ttl
+      const now = Date.now()
+      const until = now + span
+      setMemory(key, { at: now, until, value })
+      if (persist && span > 0 && typeof indexedDB !== 'undefined') {
+        void writePersisted({ key, value, at: now, until })
+      }
       return value
-    },
-    (error) => {
+    } catch (error) {
+      if (fallback && stale !== undefined) {
+        const now = Date.now()
+        setMemory(key, { at: now, until: now + MINUTE, value: stale })
+        return stale
+      }
       entries.delete(key)
       throw error
-    },
-  )
-  entries.set(key, { at: Date.now(), pending })
+    }
+  })()
+
+  setMemory(key, { at: Date.now(), until: 0, value: hit?.value, pending })
   return pending
 }
 
-const peek = <T,>(key: string | null) => (key ? (entries.get(key)?.value as T | undefined) : undefined)
+const peek = <T,>(key: string | null) => {
+  if (!key) return undefined
+  const hit = entries.get(key)
+  return hit && hit.value !== undefined && Date.now() < hit.until ? (hit.value as T) : undefined
+}
+
+export function localMap<V>(slot: string, limit: number) {
+  let map: Map<string, V> | null = null
+  const load = (): Map<string, V> => {
+    if (map) return map
+    map = new Map<string, V>()
+    if (typeof localStorage === 'undefined') return map
+    try {
+      const raw = JSON.parse(localStorage.getItem(slot) ?? '{}') as Record<string, V>
+      if (raw && typeof raw === 'object') {
+        for (const [k, v] of Object.entries(raw)) map.set(k, v)
+      }
+    } catch {
+      // Ignore corrupt or blocked storage.
+    }
+    return map
+  }
+  const flush = (m: Map<string, V>) => {
+    if (typeof localStorage === 'undefined') return
+    try {
+      localStorage.setItem(slot, JSON.stringify(Object.fromEntries(m)))
+    } catch {
+      // Without storage the cache stays in memory for this session.
+    }
+  }
+  return {
+    get(key: string): V | undefined {
+      const m = load()
+      if (!m.has(key)) return undefined
+      const value = m.get(key)!
+      m.delete(key)
+      m.set(key, value)
+      return value
+    },
+    has(key: string): boolean {
+      return load().has(key)
+    },
+    set(key: string, value: V): void {
+      const m = load()
+      m.delete(key)
+      m.set(key, value)
+      while (m.size > limit) m.delete(m.keys().next().value!)
+      flush(m)
+    },
+  }
+}
 
 export interface Loaded<T> {
   data: T | undefined

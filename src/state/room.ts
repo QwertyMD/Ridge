@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { localMap } from '../lib/cache'
 import { paletteFrom, RESTING, type Palette } from '../lib/color'
 
 /** The interface is lit by whatever is playing. */
@@ -48,9 +49,11 @@ export function loadArt(art: string, alt: string[] = []): Promise<HTMLImageEleme
   return p
 }
 
-const palettes = new Map<string, Palette>()
+const palettes = localMap<Palette>('ridge:palettes', 250)
+const blobPalettes = new Map<string, Palette>()
 export async function paletteOf(art: string, alt?: string[]): Promise<Palette> {
-  const known = palettes.get(art)
+  const isBlob = art.startsWith('blob:')
+  const known = isBlob ? blobPalettes.get(art) : palettes.get(art)
   if (known) return known
   const img = await loadArt(art, alt)
   const size = 56
@@ -59,7 +62,8 @@ export async function paletteOf(art: string, alt?: string[]): Promise<Palette> {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
   ctx.drawImage(img, 0, 0, size, size)
   const palette = paletteFrom(ctx.getImageData(0, 0, size, size).data)
-  palettes.set(art, palette)
+  if (isBlob) blobPalettes.set(art, palette)
+  else palettes.set(art, palette)
   return palette
 }
 

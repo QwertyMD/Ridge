@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { orbitPose } from '../src/gl/orbit'
+import { cached, localMap, normKey } from '../src/lib/cache'
 import { contrast, paletteFrom, RESTING } from '../src/lib/color'
 import { clockTime } from '../src/lib/format'
 import { angleAt, progressAt, radiusAt, rotationFor, turnsFor } from '../src/lib/spiral'
 import { parseLrc, searchTerms } from '../src/sources/lyrics'
+import { handleApi } from '../server/api.mjs'
 import { rank } from '../server/match.mjs'
 import { videoIdIn } from '../src/sources/youtube'
 
@@ -117,5 +119,128 @@ describe('sources', () => {
 describe('format', () => {
   it('writes times', () => {
     expect([clockTime(5), clockTime(3605), clockTime(NaN)]).toEqual(['0:05', '1:00:05', '0:00'])
+  })
+})
+
+describe('cache', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('normalizes cache keys', () => {
+    expect(normKey('  Daft   Punk\tLive  ')).toBe('daft punk live')
+  })
+
+  it('deduplicates concurrent loads, honors ttl/emptyTtl, skips failures, and falls back to stale values', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    const loader = () => new Promise<string>((resolve) => setTimeout(() => resolve(`v${++calls}`), 10))
+    const p1 = cached('t:dedup', loader, 1000)
+    const p2 = cached('t:dedup', loader, 1000)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await Promise.all([p1, p2])).toEqual(['v1', 'v1'])
+    expect(calls).toBe(1)
+
+    // Within TTL: hits memory
+    expect(await cached('t:dedup', loader, 1000)).toBe('v1')
+    expect(calls).toBe(1)
+
+    // Expired + failure with fallback: true returns stale value
+    await vi.advanceTimersByTimeAsync(1001)
+    expect(await cached('t:dedup', () => Promise.reject(new Error('offline')), { ttl: 1000, fallback: true })).toBe('v1')
+
+    // Expired + success reloads fresh value
+    await vi.advanceTimersByTimeAsync(61_000)
+    const p3 = cached('t:dedup', loader, 1000)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await p3).toBe('v2')
+    expect(calls).toBe(2)
+
+    // emptyTtl for null
+    let nullCalls = 0
+    const loadNull = async () => {
+      nullCalls++
+      return null as string | null
+    }
+    expect(await cached('t:null', loadNull, { ttl: 5000, emptyTtl: 100 })).toBeNull()
+    expect(await cached('t:null', loadNull, { ttl: 5000, emptyTtl: 100 })).toBeNull()
+    expect(nullCalls).toBe(1)
+    await vi.advanceTimersByTimeAsync(101)
+    expect(await cached('t:null', loadNull, { ttl: 5000, emptyTtl: 100 })).toBeNull()
+    expect(nullCalls).toBe(2)
+
+    // Rejected promise is not cached
+    let errCalls = 0
+    const flaky = async () => {
+      if (++errCalls === 1) throw new Error('boom')
+      return 'ok'
+    }
+    await expect(cached('t:err', flaky, 1000)).rejects.toThrow('boom')
+    expect(await cached('t:err', flaky, 1000)).toBe('ok')
+    expect(errCalls).toBe(2)
+  })
+
+  it('bounds localMap with LRU eviction and survives missing or throwing storage', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v)
+      },
+    })
+    const m = localMap<number>('test:lru', 2)
+    m.set('a', 1)
+    m.set('b', 2)
+    expect(m.get('a')).toBe(1)
+    m.set('c', 3)
+    expect(m.has('b')).toBe(false)
+    expect(m.get('a')).toBe(1)
+    expect(m.get('c')).toBe(3)
+    expect(JSON.parse(store.get('test:lru')!)).toEqual({ a: 1, c: 3 })
+
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {
+        throw new Error('quota')
+      },
+    })
+    const safe = localMap<number>('test:blocked', 2)
+    safe.set('x', 9)
+    expect(safe.get('x')).toBe(9)
+  })
+
+  it('sets route-specific Cache-Control and normalizes cached API queries', async () => {
+    const opts = await handleApi(new Request('http://local/api/catalogue/track/1', { method: 'OPTIONS' }))
+    expect(opts?.status).toBe(204)
+
+    const notAllowed = await handleApi(new Request('http://local/api/catalogue/track/1', { method: 'POST' }))
+    expect(notAllowed?.status).toBe(405)
+    expect(notAllowed?.headers.get('cache-control')).toBe('no-store')
+
+    const missing = await handleApi(new Request('http://local/api/nope'))
+    expect(missing?.status).toBe(404)
+    expect(missing?.headers.get('cache-control')).toBe('no-store')
+
+    const fetchMock = vi.fn(async (url: string) =>
+      new Response(JSON.stringify({ ok: true, url }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const track = await handleApi(new Request('http://local/api/catalogue/track/1'))
+    expect(track?.status).toBe(200)
+    expect(track?.headers.get('cache-control')).toBe('public, max-age=86400, s-maxage=86400, stale-while-revalidate=3600')
+
+    const chart = await handleApi(new Request('http://local/api/catalogue/chart/0/tracks?limit=5'))
+    expect(chart?.status).toBe(200)
+    expect(chart?.headers.get('cache-control')).toBe('public, max-age=1800, s-maxage=3600, stale-while-revalidate=1800')
+
+    const s1 = await handleApi(new Request('http://local/api/catalogue/search?q=Daft+Punk&limit=5'))
+    const s2 = await handleApi(new Request('http://local/api/catalogue/search?q=%20daft%20%20punk%20&limit=5'))
+    expect(s1?.status).toBe(200)
+    expect(s2?.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })

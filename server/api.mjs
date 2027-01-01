@@ -11,15 +11,19 @@ import { rank } from './match.mjs'
 
 const HOUR = 3600_000
 const store = new Map()
+const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 
 async function remember(key, ttl, load) {
   const hit = store.get(key)
-  if (hit && Date.now() - hit.at < ttl) return hit.value
-  const value = load()
+  if (hit && Date.now() - hit.at < ttl) {
+    store.delete(key)
+    store.set(key, hit)
+    return hit.value
+  }
+  const value = await load()
+  store.delete(key)
   store.set(key, { at: Date.now(), value })
-  if (store.size > 3000) store.delete(store.keys().next().value)
-  // A failure must not be remembered.
-  value.catch(() => store.delete(key))
+  while (store.size > 3000) store.delete(store.keys().next().value)
   return value
 }
 
@@ -43,8 +47,11 @@ async function catalogue(path, query) {
   if (!CATALOGUE.some((r) => r.test(path))) throw new Refusal(404, 'Unknown catalogue path')
   const params = new URLSearchParams()
   for (const k of ['q', 'limit', 'index']) if (query.has(k)) params.set(k, query.get(k).slice(0, 200))
+  const keyParams = new URLSearchParams(params)
+  if (keyParams.has('q')) keyParams.set('q', norm(keyParams.get('q')))
   const url = `https://api.deezer.com/${path}?${params}`
-  return remember(url, HOUR, async () => {
+  const ttl = /^(track|album)\//.test(path) ? 24 * HOUR : HOUR
+  return remember(`cat ${path}?${keyParams}`, ttl, async () => {
     for (let attempt = 0; ; attempt++) {
       const res = await fetch(url, { signal: AbortSignal.timeout(12_000) })
       const body = res.ok ? await res.json() : { error: { code: res.status } }
@@ -107,7 +114,7 @@ async function match(query, env) {
   }
   if (!wanted.title) throw new Refusal(400, 'A title is required')
   const q = `${wanted.title} ${wanted.artist}`
-  return remember(`match ${q} ${wanted.duration}`, 24 * HOUR, async () => {
+  return remember(`match ${norm(wanted.title)} ${norm(wanted.artist)} ${wanted.duration}`, 24 * HOUR, async () => {
     const [songs, videos] = await Promise.allSettled([musicSearch(q, 'song'), musicSearch(q, 'video')])
     let all = [songs, videos].flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
     if (!all.length) all = await officialSearch(q, env)
@@ -121,7 +128,7 @@ async function match(query, env) {
 async function youtubeResults(query, env) {
   const q = (query.get('q') ?? '').trim().slice(0, 200)
   if (!q) return []
-  return remember(`yt ${q}`, HOUR, async () => {
+  return remember(`yt ${norm(q)}`, 4 * HOUR, async () => {
     const [songs, videos] = await Promise.allSettled([musicSearch(q, 'song'), musicSearch(q, 'video')])
     const all = [
       ...(songs.status === 'fulfilled' ? songs.value.slice(0, 12) : []),
@@ -139,6 +146,18 @@ const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, OPTIONS',
   'access-control-allow-headers': 'content-type',
+}
+
+function cacheControl(path) {
+  if (path === 'match') return 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400'
+  if (path === 'youtube') return 'public, max-age=3600, s-maxage=14400, stale-while-revalidate=3600'
+  if (path.startsWith('catalogue/track/') || path.startsWith('catalogue/album/')) {
+    return 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=3600'
+  }
+  if (path.startsWith('catalogue/artist/') || path.startsWith('catalogue/playlist/') || path === 'catalogue/genre') {
+    return 'public, max-age=3600, s-maxage=7200, stale-while-revalidate=3600'
+  }
+  return 'public, max-age=1800, s-maxage=3600, stale-while-revalidate=1800'
 }
 
 /** Web-standard handler for Cloudflare Workers and Node. Returns Response or null for non-API paths. */
@@ -165,7 +184,7 @@ export async function handleApi(request, env) {
     headers: {
       ...CORS,
       'content-type': 'application/json',
-      'cache-control': status === 200 ? 'private, max-age=1800' : 'no-store',
+      'cache-control': status === 200 ? cacheControl(path) : 'no-store',
     },
   })
 }

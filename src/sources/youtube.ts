@@ -1,4 +1,4 @@
-import { apiUrl, cached, getJson, HttpError } from '../lib/cache'
+import { apiUrl, cached, DAY, getJson, HOUR, HttpError, localMap, MINUTE, normKey } from '../lib/cache'
 import type { Track } from '../types'
 
 /**
@@ -37,8 +37,10 @@ export async function videoFromLink(link: string): Promise<Track | null> {
   if (!id) return null
   const watch = encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)
   try {
-    const info = await cached(`yt:${id}`, () =>
-      getJson<{ title: string; author_name: string }>(`https://www.youtube.com/oembed?url=${watch}&format=json`),
+    const info = await cached(
+      `v1:yt:oembed:${id}`,
+      () => getJson<{ title: string; author_name: string }>(`https://www.youtube.com/oembed?url=${watch}&format=json`),
+      { ttl: 30 * DAY, persist: true },
     )
     return toTrack(id, info.title, info.author_name)
   } catch (error) {
@@ -54,52 +56,40 @@ interface Found {
   duration: number
 }
 
-export const searchYoutube = async (q: string): Promise<Track[]> =>
-  (await getJson<Found[]>(apiUrl(`/api/youtube?q=${encodeURIComponent(q)}`))).map((f) => ({
-    ...toTrack(f.id, f.title, f.artist),
-    duration: f.duration,
-  }))
+export const searchYoutube = (q: string): Promise<Track[]> =>
+  cached(
+    `v1:yt:s:${normKey(q)}`,
+    async () =>
+      (await getJson<Found[]>(apiUrl(`/api/youtube?q=${encodeURIComponent(q)}`))).map((f) => ({
+        ...toTrack(f.id, f.title, f.artist),
+        duration: f.duration,
+      })),
+    { ttl: 6 * HOUR, emptyTtl: 15 * MINUTE, persist: true },
+  )
 
 const SLOT = 'ridge:videos'
 const MONTH = 30 * 24 * 3600_000
-type Known = Record<string, { at: number; ids: string[] }>
-const readKnown = (): Known => {
-  try {
-    return JSON.parse(localStorage.getItem(SLOT) ?? '{}') as Known
-  } catch {
-    return {}
-  }
-}
+const known = localMap<{ at: number; ids: string[] }>(SLOT, 1500)
 
 /** Videos that hold this song, best first. */
 export function videosFor(track: Track): Promise<string[]> {
   if (track.source === 'youtube') return Promise.resolve([track.id.slice(3)])
-  const kept = readKnown()[track.id]
+  const kept = known.get(track.id)
   if (kept && Date.now() - kept.at < MONTH) return Promise.resolve(kept.ids)
   return cached(`videos:${track.id}`, async () => {
     const query = new URLSearchParams({ title: track.title, artist: track.artist, duration: String(track.duration) })
     const ids = (await getJson<Found[]>(apiUrl(`/api/match?${query}`))).map((f) => f.id)
-    try {
-      const all = Object.entries({ ...readKnown(), [track.id]: { at: Date.now(), ids } })
-      localStorage.setItem(SLOT, JSON.stringify(Object.fromEntries(all.slice(-1500))))
-    } catch {
-      // Without storage the song is simply looked up again next time.
-    }
+    known.set(track.id, { at: Date.now(), ids })
     return ids
   })
 }
 
 /** Remembers that a video refused to play here, so the next one is tried first. */
 export function demoteVideo(track: Track, id: string) {
-  const all = readKnown()
-  const kept = all[track.id]
+  const kept = known.get(track.id)
   if (!kept) return
   kept.ids = [...kept.ids.filter((x) => x !== id), id]
-  try {
-    localStorage.setItem(SLOT, JSON.stringify(all))
-  } catch {
-    // Not remembering only costs one extra attempt.
-  }
+  known.set(track.id, kept)
 }
 
 interface YTPlayer {

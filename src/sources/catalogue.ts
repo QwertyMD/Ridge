@@ -1,4 +1,4 @@
-import { apiUrl, cached, getJson } from '../lib/cache'
+import { apiUrl, cached, DAY, getJson, HOUR, localMap, MINUTE, normKey } from '../lib/cache'
 import type { Artist, Collection, Track } from '../types'
 
 /** Songs, albums, artists, playlists and charts. Listings only; see youtube.ts for sound. */
@@ -93,70 +93,134 @@ const toArtist = (a: RawArtist): Artist => ({
 const songs = (raw: RawSong[]) =>
   [...new Map(raw.filter((s) => s.id > 0 && s.artist).map((s) => [s.id, s])).values()].map((s) => toSong(s))
 
-export const topSongs = async (genre = 0) => songs(await list(`chart/${genre}/tracks`, { limit: 50 }))
-export const topAlbums = async () => (await list<RawAlbum>('chart/0/albums', { limit: 24 })).map((a) => toAlbum(a))
-export const topPlaylists = async () => (await list<RawPlaylist>('chart/0/playlists', { limit: 24 })).map(toPlaylist)
-export const topArtists = async () => (await list<RawArtist>('chart/0/artists', { limit: 16 })).map(toArtist)
+export const topSongs = (genre = 0) =>
+  cached(`v1:top:${genre}`, async () => songs(await list(`chart/${genre}/tracks`, { limit: 50 })), {
+    ttl: HOUR,
+    persist: true,
+  })
+export const topAlbums = () =>
+  cached('v1:albums', async () => (await list<RawAlbum>('chart/0/albums', { limit: 24 })).map((a) => toAlbum(a)), {
+    ttl: HOUR,
+    persist: true,
+  })
+export const topPlaylists = () =>
+  cached('v1:playlists', async () => (await list<RawPlaylist>('chart/0/playlists', { limit: 24 })).map(toPlaylist), {
+    ttl: HOUR,
+    persist: true,
+  })
+export const topArtists = () =>
+  cached('v1:artists', async () => (await list<RawArtist>('chart/0/artists', { limit: 16 })).map(toArtist), {
+    ttl: HOUR,
+    persist: true,
+  })
 
-export const searchSongs = async (q: string) => songs(await list('search', { q, limit: 40 }))
+export const searchSongs = (q: string) =>
+  cached(`v1:s:t:${normKey(q)}`, async () => songs(await list('search', { q, limit: 40 })), {
+    ttl: HOUR,
+    emptyTtl: 10 * MINUTE,
+    persist: true,
+  })
 /** The catalogue mixes collaborators in, so the name that was typed goes first. */
-export const searchArtists = async (q: string) => {
-  const found = (await list<RawArtist>('search/artist', { q, limit: 8 })).filter((a) => (a.nb_fan ?? 0) > 20)
-  const fit = (a: RawArtist) => {
-    const name = a.name.toLowerCase()
-    const typed = q.toLowerCase()
-    return name === typed ? 2 : name.startsWith(typed) ? 1 : 0
-  }
-  return found.toSorted((a, b) => fit(b) - fit(a)).map(toArtist)
-}
-export const searchAlbums = async (q: string) =>
-  (await list<RawAlbum>('search/album', { q, limit: 12 })).map((a) => toAlbum(a))
-export const searchPlaylists = async (q: string) =>
-  (await list<RawPlaylist>('search/playlist', { q, limit: 12 })).map(toPlaylist)
+export const searchArtists = (q: string) =>
+  cached(
+    `v1:s:a:${normKey(q)}`,
+    async () => {
+      const found = (await list<RawArtist>('search/artist', { q, limit: 8 })).filter((a) => (a.nb_fan ?? 0) > 20)
+      const fit = (a: RawArtist) => {
+        const name = a.name.toLowerCase()
+        const typed = q.toLowerCase()
+        return name === typed ? 2 : name.startsWith(typed) ? 1 : 0
+      }
+      return found.toSorted((a, b) => fit(b) - fit(a)).map(toArtist)
+    },
+    { ttl: HOUR, emptyTtl: 10 * MINUTE, persist: true },
+  )
+export const searchAlbums = (q: string) =>
+  cached(
+    `v1:s:l:${normKey(q)}`,
+    async () => (await list<RawAlbum>('search/album', { q, limit: 12 })).map((a) => toAlbum(a)),
+    { ttl: HOUR, emptyTtl: 10 * MINUTE, persist: true },
+  )
+export const searchPlaylists = (q: string) =>
+  cached(
+    `v1:s:p:${normKey(q)}`,
+    async () => (await list<RawPlaylist>('search/playlist', { q, limit: 12 })).map(toPlaylist),
+    { ttl: HOUR, emptyTtl: 10 * MINUTE, persist: true },
+  )
 
-export async function album(id: string) {
-  const raw = await get<RawAlbum & { tracks: List<RawSong> }>(`album/${id}`)
-  return { info: toAlbum(raw), tracks: raw.tracks.data.map((s) => toSong(s, raw)) }
-}
-export async function mix(id: string) {
-  const raw = await get<RawPlaylist & { tracks: List<RawSong> }>(`playlist/${id}`)
-  return { info: toPlaylist(raw), tracks: songs(raw.tracks.data) }
-}
-export async function artist(id: string) {
-  const [info, top, albums, related] = await Promise.all([
-    get<RawArtist>(`artist/${id}`),
-    list<RawSong>(`artist/${id}/top`, { limit: 30 }),
-    list<RawAlbum>(`artist/${id}/albums`, { limit: 60 }),
-    list<RawArtist>(`artist/${id}/related`, { limit: 8 }),
-  ])
-  const newest = albums.toSorted((a, b) => (b.release_date ?? '').localeCompare(a.release_date ?? ''))
-  const mine = (single: boolean) =>
-    newest.filter((a) => (a.record_type === 'single') === single).map((a) => toAlbum(a, info))
-  // Where rights are split up, the catalogue may list hardly any songs. The albums still do.
-  const tracks = songs(top)
-  if (tracks.length < 8) {
-    const main = albums.filter((a) => a.record_type === 'album').toSorted((a, b) => (b.fans ?? 0) - (a.fans ?? 0)).slice(0, 3)
-    const more = await Promise.all(main.map((a) => album(String(a.id)).catch(() => null)))
-    const had = new Set(tracks.map((t) => t.title))
-    for (const t of more.flatMap((m) => m?.tracks ?? [])) {
-      if (had.has(t.title)) continue
-      had.add(t.title)
-      tracks.push(t)
-    }
-  }
-  return {
-    artist: toArtist(info),
-    tracks,
-    albums: mine(false),
-    singles: mine(true),
-    related: related.map(toArtist),
-  }
-}
-export const artistRadio = async (id: string) => songs(await list(`artist/${id}/radio`, { limit: 40 }))
+export const album = (id: string) =>
+  cached(
+    `v1:album:${id}`,
+    async () => {
+      const raw = await get<RawAlbum & { tracks: List<RawSong> }>(`album/${id}`)
+      return { info: toAlbum(raw), tracks: raw.tracks.data.map((s) => toSong(s, raw)) }
+    },
+    { ttl: 7 * DAY, persist: true },
+  )
+export const mix = (id: string) =>
+  cached(
+    `v1:mix:${id}`,
+    async () => {
+      const raw = await get<RawPlaylist & { tracks: List<RawSong> }>(`playlist/${id}`)
+      return { info: toPlaylist(raw), tracks: songs(raw.tracks.data) }
+    },
+    { ttl: 6 * HOUR, persist: true },
+  )
+export const artist = (id: string) =>
+  cached(
+    `v1:artist:${id}`,
+    async () => {
+      const [info, top, albums, related] = await Promise.all([
+        get<RawArtist>(`artist/${id}`),
+        list<RawSong>(`artist/${id}/top`, { limit: 30 }),
+        list<RawAlbum>(`artist/${id}/albums`, { limit: 60 }),
+        list<RawArtist>(`artist/${id}/related`, { limit: 8 }),
+      ])
+      const newest = albums.toSorted((a, b) => (b.release_date ?? '').localeCompare(a.release_date ?? ''))
+      const mine = (single: boolean) =>
+        newest.filter((a) => (a.record_type === 'single') === single).map((a) => toAlbum(a, info))
+      // Where rights are split up, the catalogue may list hardly any songs. The albums still do.
+      const tracks = songs(top)
+      if (tracks.length < 8) {
+        const main = albums
+          .filter((a) => a.record_type === 'album')
+          .toSorted((a, b) => (b.fans ?? 0) - (a.fans ?? 0))
+          .slice(0, 3)
+        const more = await Promise.all(main.map((a) => album(String(a.id)).catch(() => null)))
+        const had = new Set(tracks.map((t) => t.title))
+        for (const t of more.flatMap((m) => m?.tracks ?? [])) {
+          if (had.has(t.title)) continue
+          had.add(t.title)
+          tracks.push(t)
+        }
+      }
+      return {
+        artist: toArtist(info),
+        tracks,
+        albums: mine(false),
+        singles: mine(true),
+        related: related.map(toArtist),
+      }
+    },
+    { ttl: DAY, persist: true },
+  )
+export const artistRadio = (id: string) =>
+  cached(`v1:radio:${id}`, async () => songs(await list(`artist/${id}/radio`, { limit: 40 })), {
+    ttl: 6 * HOUR,
+    persist: true,
+  })
+
+const bpms = localMap<number>('ridge:bpm', 1000)
 
 /** Beats per minute, when the catalogue knows it. */
-export const tempo = async (track: Track) =>
-  track.source === 'song' ? (await get<{ bpm?: number }>(`track/${track.id.slice(3)}`)).bpm || 0 : 0
+export async function tempo(track: Track): Promise<number> {
+  if (track.source !== 'song') return 0
+  const known = bpms.get(track.id)
+  if (known !== undefined) return known
+  const bpm = (await get<{ bpm?: number }>(`track/${track.id.slice(3)}`)).bpm || 0
+  bpms.set(track.id, bpm)
+  return bpm
+}
 
 /** Music to continue with once the queue runs out. */
 export async function continueFrom(seed: Track, heard: Set<string>): Promise<Track[]> {
